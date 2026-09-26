@@ -8,6 +8,8 @@ class MessageModel {
   final String senderId;
   final String receiverId;
   final String encryptedContent;
+  final String? encryptionKey;
+  final String? encryptionIV;
   final String messageType; // 'text', 'image', 'surprise'
   final DateTime timestamp;
   final bool isRead;
@@ -20,6 +22,8 @@ class MessageModel {
     required this.senderId,
     required this.receiverId,
     required this.encryptedContent,
+    this.encryptionKey,
+    this.encryptionIV,
     required this.messageType,
     required this.timestamp,
     required this.isRead,
@@ -34,6 +38,8 @@ class MessageModel {
       'senderId': senderId,
       'receiverId': receiverId,
       'encryptedContent': encryptedContent,
+      if (encryptionKey != null) 'encryptionKey': encryptionKey,
+      if (encryptionIV != null) 'encryptionIV': encryptionIV,
       'messageType': messageType,
       'timestamp': Timestamp.fromDate(timestamp),
       'isRead': isRead,
@@ -43,16 +49,27 @@ class MessageModel {
   }
 
   factory MessageModel.fromMap(Map<String, dynamic> map, String messageId) {
+    final rawReactions = map['reactions'];
+    final reactions = rawReactions is Iterable
+        ? rawReactions
+            .whereType<Map>()
+            .map((reaction) => reaction.map(
+                  (key, value) => MapEntry(key.toString(), value.toString()),
+                ))
+            .toList()
+        : <Map<String, String>>[];
     return MessageModel(
       messageId: messageId,
       chatId: map['chatId'] ?? '',
       senderId: map['senderId'] ?? '',
       receiverId: map['receiverId'] ?? '',
       encryptedContent: map['encryptedContent'] ?? '',
+      encryptionKey: map['encryptionKey'] as String?,
+      encryptionIV: map['encryptionIV'] as String?,
       messageType: map['messageType'] ?? 'text',
       timestamp: (map['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      isRead: map['isRead'] ?? false,
-      reactions: List<Map<String, String>>.from(map['reactions'] ?? []),
+      isRead: map['isRead'] as bool? ?? false,
+      reactions: reactions,
       mediaUrl: map['mediaUrl'],
     );
   }
@@ -63,6 +80,8 @@ class MessageModel {
     String? senderId,
     String? receiverId,
     String? encryptedContent,
+    String? encryptionKey,
+    String? encryptionIV,
     String? messageType,
     DateTime? timestamp,
     bool? isRead,
@@ -75,6 +94,8 @@ class MessageModel {
       senderId: senderId ?? this.senderId,
       receiverId: receiverId ?? this.receiverId,
       encryptedContent: encryptedContent ?? this.encryptedContent,
+      encryptionKey: encryptionKey ?? this.encryptionKey,
+      encryptionIV: encryptionIV ?? this.encryptionIV,
       messageType: messageType ?? this.messageType,
       timestamp: timestamp ?? this.timestamp,
       isRead: isRead ?? this.isRead,

@@ -1,6 +1,7 @@
 // lib/services/chat_service.dart
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
 import '../models/chat_model.dart';
 import '../models/message_model.dart';
@@ -17,6 +18,12 @@ class ChatService {
     required String userId2,
   }) async {
     try {
+      final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+      if (currentUserId == null ||
+          ![userId1, userId2].contains(currentUserId) ||
+          userId1 == userId2) {
+        throw StateError('A signed-in participant is required to create a chat.');
+      }
       // Ensure consistent chat ID regardless of user order
       final chatId =
           userId1.compareTo(userId2) < 0 ? '$userId1-$userId2' : '$userId2-$userId1';
@@ -27,6 +34,7 @@ class ChatService {
       if (!chatDoc.exists) {
         // Create new chat
         await _firestore.collection('chats').doc(chatId).set({
+          'chatId': chatId,
           'participants': [userId1, userId2],
           'createdAt': Timestamp.now(),
           'lastMessage': '',
@@ -61,6 +69,21 @@ class ChatService {
     String? mediaUrl,
   }) async {
     try {
+      final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+      if (currentUserId == null || currentUserId != senderId) {
+        throw StateError('The sender must be the signed-in user.');
+      }
+      final chatRef = _firestore.collection('chats').doc(chatId);
+      final chatSnapshot = await chatRef.get();
+      final participants = List<String>.from(
+        (chatSnapshot.data()?['participants'] as List<dynamic>?) ?? const [],
+      );
+      if (!chatSnapshot.exists ||
+          !participants.contains(senderId) ||
+          !participants.contains(receiverId)) {
+        throw StateError('Both users must belong to this chat.');
+      }
+
       final messageId = uuid.v4();
       
       // Encrypt message content
@@ -83,23 +106,26 @@ class ChatService {
       };
 
       // Save message to subcollection
-      await _firestore
-          .collection('messages')
-          .doc(chatId)
-          .collection('msgs')
-          .doc(messageId)
-          .set(messageData);
-
-      // Update chat's last message
-      await _firestore.collection('chats').doc(chatId).update({
+      final batch = _firestore.batch();
+      batch.set(
+        _firestore.collection('messages').doc(chatId).collection('msgs').doc(messageId),
+        messageData,
+      );
+      batch.update(chatRef, {
         'lastMessage': content.length > 50
             ? '${content.substring(0, 50)}...'
             : content,
         'lastMessageTime': Timestamp.now(),
       });
+      await batch.commit();
 
-      // Update heart bar frequency
-      await _updateHeartBarFrequency(chatId);
+      // The message is already committed. A failed indicator update must not
+      // report the send as failed and encourage the user to send a duplicate.
+      try {
+        await _updateHeartBarFrequency(chatId);
+      } catch (_) {
+        // The heart bar can recover on the next successful message.
+      }
     } catch (e) {
       throw Exception('Failed to send message: $e');
     }
@@ -140,33 +166,27 @@ class ChatService {
   // Update heart bar frequency
   Future<void> _updateHeartBarFrequency(String chatId) async {
     try {
-      DocumentSnapshot heartBarDoc =
-          await _firestore.collection('heartBars').doc(chatId).get();
+      final heartBarRef = _firestore.collection('heartBars').doc(chatId);
+      await _firestore.runTransaction((transaction) async {
+        final heartBarDoc = await transaction.get(heartBarRef);
+        if (!heartBarDoc.exists) return;
 
-      if (heartBarDoc.exists) {
-        int currentFrequency = heartBarDoc['frequency'] ?? 0;
-        double currentDistance = (heartBarDoc['distance'] as num?)?.toDouble() ?? 0.0;
+        final data = heartBarDoc.data() ?? <String, dynamic>{};
+        final currentFrequency = (data['frequency'] as num?)?.toInt() ?? 0;
+        final currentDistance = (data['distance'] as num?)?.toDouble() ?? 0.0;
+        final newFrequency = currentFrequency + 1;
+        final newDistance = (currentDistance + 2.0).clamp(0.0, 100.0).toDouble();
+        final newStage = HeartBarModel.calculateStage(newDistance, newFrequency);
+        final newColor = HeartBarModel.getHeartColorForStage(newStage);
 
-        // Increase frequency
-        int newFrequency = currentFrequency + 1;
-
-        // Calculate new distance (capped at 100)
-        double newDistance = (currentDistance + 2.0).clamp(0.0, 100.0);
-
-        // Determine stage
-        String newStage =
-            HeartBarModel.calculateStage(newDistance, newFrequency);
-        final newColor =
-            HeartBarModel.getHeartColorForStage(newStage);
-
-        await _firestore.collection('heartBars').doc(chatId).update({
+        transaction.update(heartBarRef, {
           'distance': newDistance,
           'frequency': newFrequency,
           'stage': newStage,
           'heartColor': newColor.value,
           'lastUpdated': Timestamp.now(),
         });
-      }
+      });
     } catch (e) {
       throw Exception('Failed to update heart bar: $e');
     }
@@ -187,13 +207,17 @@ class ChatService {
   }
 
   // Get all chats for a user
-  Stream<List<dynamic>> getChatsForUser(String userId) {
+  Stream<List<ChatModel>> getChatsForUser(String userId) {
     return _firestore
         .collection('chats')
         .where('participants', arrayContains: userId)
         .snapshots()
         .map((snapshot) {
-      return snapshot.docs.map((doc) => doc.data()).toList();
+      final chats = snapshot.docs
+          .map((doc) => ChatModel.fromMap(doc.data(), doc.id))
+          .toList();
+      chats.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
+      return chats;
     });
   }
 
@@ -237,35 +261,5 @@ class ChatService {
     } catch (e) {
       throw Exception('Failed to add reaction: $e');
     }
-  }
-}
-
-// Chat model
-class ChatModel {
-  final String chatId;
-  final List<String> participants;
-  final String lastMessage;
-  final DateTime lastMessageTime;
-  final DateTime createdAt;
-  final double heartDistance;
-
-  ChatModel({
-    required this.chatId,
-    required this.participants,
-    required this.lastMessage,
-    required this.lastMessageTime,
-    required this.createdAt,
-    required this.heartDistance,
-  });
-
-  factory ChatModel.fromMap(Map<String, dynamic> map, String chatId) {
-    return ChatModel(
-      chatId: chatId,
-      participants: List<String>.from(map['participants'] ?? []),
-      lastMessage: map['lastMessage'] ?? '',
-      lastMessageTime: (map['lastMessageTime'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      createdAt: (map['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      heartDistance: (map['heartDistance'] as num?)?.toDouble() ?? 0.0,
-    );
   }
 }

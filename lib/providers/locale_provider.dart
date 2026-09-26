@@ -9,10 +9,7 @@ final localeProvider = StateNotifierProvider<LocaleNotifier, String>((ref) {
   return LocaleNotifier();
 });
 
-final routerProvider = Provider<GoRouter>((ref) {
-  final locale = ref.watch(localeProvider);
-  return createRouter();
-});
+final routerProvider = Provider<GoRouter>((ref) => createRouter());
 
 class LocaleNotifier extends StateNotifier<String> {
   LocaleNotifier() : super('en') {

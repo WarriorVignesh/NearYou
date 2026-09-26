@@ -1,19 +1,12 @@
 // lib/services/location_service.dart
 
-import 'package:geolocator/geolocator.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 class LocationService {
   // Get device timezone
   Future<String> getTimezone() async {
     try {
-      final timezone = DateTime.now().timeZoneOffset;
-      final hours = timezone.inHours;
-      final minutes = timezone.inMinutes.remainder(60).abs();
-      
-      // Try to get named timezone
-      final location = tz.local;
-      return location?.name ?? 'UTC';
+      return tz.local.name;
     } catch (e) {
       return 'UTC';
     }
@@ -21,50 +14,15 @@ class LocationService {
 
   // Get country code from coordinates
   Future<String> getCountry() async {
-    try {
-      // Check permission
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-
-      if (permission == LocationPermission.whileInUse ||
-          permission == LocationPermission.always) {
-        // Get current position
-        Position position = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.low,
-        );
-
-        // For now, return a default. In production, use reverse geocoding
-        // You'd typically use google_maps_flutter or similar
-        return _getCountryFromCoordinates(
-          position.latitude,
-          position.longitude,
-        );
-      }
-      return 'US'; // Default country
-    } catch (e) {
-      return 'US';
-    }
-  }
-
-  // Simple mapping - in production use a proper geocoding service
-  String _getCountryFromCoordinates(double latitude, double longitude) {
-    // This is a simplified example
-    // In production, use reverse geocoding API
-    if (latitude > 8.5 && latitude < 35 && longitude > 68 && longitude < 97) {
-      return 'IN'; // India
-    } else if (latitude > 3 && latitude < 13 && longitude > 99 && longitude < 104) {
-      return 'TH'; // Thailand
-    }
-    return 'US'; // Default
+    // Country cannot be determined accurately without reverse geocoding.
+    // Do not request precise location permission just to guess it.
+    return 'ZZ';
   }
 
   // Get timezone offset for a specific timezone
   static Duration getTimezoneOffset(String timezoneName) {
     try {
       final location = tz.getLocation(timezoneName);
-      final now = DateTime.now();
       final time = tz.TZDateTime.now(location);
       return time.utcOffset;
     } catch (e) {
@@ -118,10 +76,9 @@ class LocationService {
   // Get language code for country
   static String getLanguageForCountry(String countryCode) {
     const languageMap = {
-      'IN': 'ta', // Tamil for India
+      'IN': 'en', // Let users choose their preferred language.
       'JP': 'ja', // Japanese
       'KR': 'ko', // Korean
-      'IN': 'hi', // Hindi also for India
     };
     return languageMap[countryCode] ?? 'en'; // Default to English
   }

@@ -2,7 +2,9 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../services/chat_service.dart';
+import '../services/encryption_service.dart';
 import '../widgets/heart_bar_widget.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -22,7 +24,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   late TextEditingController _messageController;
   final ChatService _chatService = ChatService();
-  bool _isTyping = false;
+  bool _isSending = false;
 
   @override
   void initState() {
@@ -37,22 +39,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _sendMessage() async {
-    if (_messageController.text.trim().isEmpty) return;
+    final content = _messageController.text.trim();
+    final userId = FirebaseAuth.instance.currentUser?.uid;
+    if (content.isEmpty || _isSending || userId == null || widget.otherUserId.isEmpty) return;
+
+    setState(() => _isSending = true);
 
     try {
       await _chatService.sendMessage(
         chatId: widget.chatId,
-        senderId: 'currentUserId', // Replace with actual user ID
+        senderId: userId,
         receiverId: widget.otherUserId,
-        content: _messageController.text.trim(),
+        content: content,
         messageType: 'text',
       );
 
-      _messageController.clear();
+      if (mounted) _messageController.clear();
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to send message: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Message could not be sent. Please try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
     }
   }
 
@@ -99,6 +109,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
 
+                if (snapshot.hasError) {
+                  return const Center(child: Text('Messages could not be loaded.'));
+                }
+
                 if (!snapshot.hasData || snapshot.data!.isEmpty) {
                   return Center(
                     child: Text(
@@ -114,8 +128,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final message = messages[index];
-                    final isCurrentUser =
-                        message.senderId == 'currentUserId'; // Replace with actual check
+                    final isCurrentUser = message.senderId == FirebaseAuth.instance.currentUser?.uid;
+                    var displayContent = message.encryptedContent;
+                    if (message.encryptionKey != null && message.encryptionIV != null) {
+                      try {
+                        displayContent = EncryptionService.decryptMessage(
+                          ciphertext: message.encryptedContent,
+                          keyBase64: message.encryptionKey!,
+                          ivBase64: message.encryptionIV!,
+                        );
+                      } catch (_) {
+                        displayContent = 'Unable to display this message';
+                      }
+                    }
 
                     return Align(
                       alignment: isCurrentUser
@@ -134,7 +159,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          message.encryptedContent,
+                          displayContent,
                           style: TextStyle(
                             color: isCurrentUser ? Colors.white : Colors.black,
                           ),
@@ -170,18 +195,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         vertical: 12,
                       ),
                     ),
-                    onChanged: (value) {
-                      setState(() {
-                        _isTyping = value.isNotEmpty;
-                      });
-                    },
+                    onSubmitted: (_) => _sendMessage(),
                   ),
                 ),
                 const SizedBox(width: 8),
                 FloatingActionButton(
-                  onPressed: _sendMessage,
+                  onPressed: _isSending ? null : _sendMessage,
                   mini: true,
-                  child: const Icon(Icons.send),
+                  child: _isSending
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.send),
                 ),
               ],
             ),

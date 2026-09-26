@@ -1,7 +1,6 @@
 // lib/services/encryption_service.dart
 
 import 'package:encrypt/encrypt.dart' as encrypt;
-import 'dart:convert';
 
 class EncryptionService {
   // Generate a key for encryption
@@ -71,22 +70,6 @@ class EncryptionService {
     };
   }
 
-  // Hash function for passwords (alternative to Firebase buckets)
-  static String hashData(String data) {
-    return base64.encode(utf8.encode(data));
-  }
-
-  // Generate a shared secret from two seeds (for pair encryption)
-  static String generateSharedSecret(String userId1, String userId2) {
-    String combined = userId1 + userId2;
-    // Sort to ensure same result regardless of order
-    List<String> parts = [userId1, userId2];
-    parts.sort();
-    combined = parts.join();
-    
-    // Hash the combined string
-    return hashData(combined);
-  }
 }
 
 // Message encryption wrapper for use in chat
